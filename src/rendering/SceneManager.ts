@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { TUNING } from '../config/tuning';
 import type { RadarBlip } from './CockpitRig';
+import type { LoadedAssets } from './AssetLoader';
 
 const _dummy = new THREE.Object3D();
 
 /**
- * Manages the Three.js scene lighting, starfield, instanced speed-dust particles,
- * instanced asteroid belt, distant planet, and flight-test spatial landmarks.
+ * Manages the Three.js scene lighting, nebula skybox + PMREM environment reflections,
+ * starfield, instanced speed-dust particles, instanced asteroid belt, and gas giant.
  */
 export class SceneManager {
   readonly scene: THREE.Scene;
@@ -19,17 +20,24 @@ export class SceneManager {
   private asteroids!: THREE.InstancedMesh;
   private planetMesh!: THREE.Mesh;
 
-  constructor() {
+  constructor(assets?: LoadedAssets) {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x03060d);
-    this.scene.fog = new THREE.FogExp2(0x040814, 0.00014);
+    this.scene.background = assets?.nebulaSkybox ?? new THREE.Color(0x03060d);
+    this.scene.backgroundIntensity = 0.78;
+    this.scene.fog = new THREE.FogExp2(0x040814, 0.00011);
 
     this.setupLighting();
     this.setupStarfield();
     this.setupSpeedDust();
-    this.setupDistantPlanet();
+    this.setupDistantPlanet(assets?.planetSurface);
     this.setupAsteroids();
     this.setupFlightTestRings();
+  }
+
+  applySkyboxAndEnv(skyboxTex: THREE.Texture, envMap: THREE.Texture): void {
+    this.scene.background = skyboxTex;
+    this.scene.environment = envMap;
+    this.scene.environmentIntensity = 0.9;
   }
 
   private setupLighting(): void {
@@ -59,7 +67,6 @@ export class SceneManager {
     const color = new THREE.Color();
 
     for (let i = 0; i < count; i++) {
-      // Uniform distribution on distant sphere
       const u = Math.random();
       const v = Math.random();
       const theta = 2 * Math.PI * u;
@@ -88,17 +95,13 @@ export class SceneManager {
       size: 6.5,
       vertexColors: true,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.85,
       sizeAttenuation: true,
       depthWrite: false,
     });
     this.scene.add(new THREE.Points(geo, mat));
   }
 
-  /**
-   * Instanced space dust streaks wrapping around the player camera so speed,
-   * boost surges, and drift side-slip are immediately visceral.
-   */
   private setupSpeedDust(): void {
     const count = TUNING.graphics.speedDustCount;
     const geo = new THREE.BoxGeometry(0.11, 0.11, 1.4);
@@ -125,38 +128,37 @@ export class SceneManager {
     this.scene.add(this.speedDust);
   }
 
-  private setupDistantPlanet(): void {
+  private setupDistantPlanet(planetTex?: THREE.Texture): void {
     const group = new THREE.Group();
     group.position.set(-1450, -320, -2450);
 
-    const planetGeo = new THREE.SphereGeometry(620, 36, 28);
+    const planetGeo = new THREE.SphereGeometry(620, 42, 32);
     const planetMat = new THREE.MeshStandardMaterial({
-      color: 0x2a4569,
-      roughness: 0.88,
-      metalness: 0.08,
+      color: planetTex ? 0xffffff : 0x2a4569,
+      map: planetTex ?? null,
+      roughness: 0.82,
+      metalness: 0.05,
     });
     this.planetMesh = new THREE.Mesh(planetGeo, planetMat);
     group.add(this.planetMesh);
 
-    // Atmosphere glow shell
     const atmo = new THREE.Mesh(
-      new THREE.SphereGeometry(642, 32, 24),
+      new THREE.SphereGeometry(644, 32, 24),
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.14,
+        opacity: 0.16,
         side: THREE.BackSide,
       })
     );
     group.add(atmo);
 
-    // Planetary ring
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(780, 1180, 64),
+      new THREE.RingGeometry(780, 1210, 72),
       new THREE.MeshBasicMaterial({
-        color: 0x94a3b8,
+        color: 0xb6c7db,
         transparent: true,
-        opacity: 0.24,
+        opacity: 0.26,
         side: THREE.DoubleSide,
       })
     );

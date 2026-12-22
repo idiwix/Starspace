@@ -26,14 +26,19 @@ export class MenuOverlay {
 
   constructor(
     private readonly root: HTMLElement,
-    private readonly cb: MenuCallbacks
+    private readonly cb: MenuCallbacks,
+    private readonly emblemUrl = ''
   ) {}
 
   showTitle(difficulty: DifficultyLevel): void {
     this.selectedDifficulty = difficulty;
+    const emblemHtml = this.emblemUrl
+      ? `<img src="${this.emblemUrl}" alt="Aegis Coalition Emblem" class="menu-emblem" />`
+      : '';
     this.root.innerHTML = `
       <div class="menu-backdrop">
         <div class="menu-card">
+          ${emblemHtml}
           <div class="menu-eyebrow">AEGIS COALITION &middot; VANGUARD WING</div>
           <h1 class="menu-title">STARSPACE</h1>
           <div class="menu-subtitle">VANGUARD HORIZON</div>

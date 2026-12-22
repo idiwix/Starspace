@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TUNING } from '../config/tuning';
+import type { LoadedAssets } from './AssetLoader';
 
 export interface ShipVisual {
   root: THREE.Group;
@@ -33,55 +34,71 @@ export interface MaterialPalette {
 }
 
 /**
- * Shared procedural ship geometry factory with 3-tier LODs for all Aegis Coalition
- * and Valkor Dominion starfighters, turrets, and capital warships.
+ * Shared procedural ship geometry factory with 3-tier LODs and Art Bible PBR
+ * materials (albedo + tangent-space normal + roughness maps).
  */
 export class ShipFactory {
   readonly materials: MaterialPalette;
 
-  constructor() {
+  constructor(assets?: LoadedAssets) {
     this.materials = {
       hullPrimary: new THREE.MeshStandardMaterial({
-        color: 0xd8e0ea,
-        roughness: 0.42,
-        metalness: 0.45,
+        color: 0xffffff,
+        map: assets?.aegisAlbedo ?? null,
+        normalMap: assets?.aegisNormal ?? null,
+        normalScale: new THREE.Vector2(0.85, 0.85),
+        roughnessMap: assets?.aegisRoughness ?? null,
+        roughness: 0.62,
+        metalness: 0.42,
       }),
       hullSecondary: new THREE.MeshStandardMaterial({
-        color: 0x3b4859,
-        roughness: 0.55,
-        metalness: 0.65,
+        color: 0x5c6f85,
+        map: assets?.aegisAlbedo ?? null,
+        normalMap: assets?.aegisNormal ?? null,
+        normalScale: new THREE.Vector2(0.7, 0.7),
+        roughness: 0.52,
+        metalness: 0.58,
       }),
       accent: new THREE.MeshStandardMaterial({
         color: 0xf59e0b,
         roughness: 0.35,
-        metalness: 0.25,
+        metalness: 0.28,
+        emissive: 0x451a03,
+        emissiveIntensity: 0.35,
       }),
       canopy: new THREE.MeshStandardMaterial({
         color: 0x0d2238,
-        roughness: 0.12,
-        metalness: 0.85,
+        roughness: 0.1,
+        metalness: 0.9,
         emissive: 0x082236,
-        emissiveIntensity: 0.4,
+        emissiveIntensity: 0.45,
       }),
       engineCyan: new THREE.MeshBasicMaterial({
         color: 0x5eead4,
       }),
       dominionHull: new THREE.MeshStandardMaterial({
-        color: 0x4b5568,
-        roughness: 0.52,
-        metalness: 0.42,
+        color: 0x9aa6b8,
+        map: assets?.dominionAlbedo ?? null,
+        normalMap: assets?.dominionNormal ?? null,
+        normalScale: new THREE.Vector2(1.05, 1.05),
+        roughnessMap: assets?.dominionRoughness ?? null,
+        roughness: 0.65,
+        metalness: 0.5,
       }),
       dominionDark: new THREE.MeshStandardMaterial({
-        color: 0x2a3342,
+        color: 0x627084,
+        map: assets?.dominionAlbedo ?? null,
+        normalMap: assets?.dominionNormal ?? null,
+        normalScale: new THREE.Vector2(0.9, 0.9),
         roughness: 0.58,
-        metalness: 0.48,
+        metalness: 0.55,
       }),
       dominionAccent: new THREE.MeshStandardMaterial({
-        color: 0xe11d48,
-        roughness: 0.38,
-        metalness: 0.3,
-        emissive: 0x5c0b1e,
-        emissiveIntensity: 0.45,
+        color: 0xf43f5e,
+        roughness: 0.32,
+        metalness: 0.25,
+        emissive: 0xbe123c,
+        emissiveIntensity: 0.95,
       }),
       engineCrimson: new THREE.MeshBasicMaterial({
         color: 0xff5a36,

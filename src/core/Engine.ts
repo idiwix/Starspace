@@ -5,10 +5,14 @@ import { InputManager } from '../input/InputManager';
 import { PowerSystem } from '../flight/PowerSystem';
 import { FlightModel } from '../flight/FlightModel';
 import { CameraRig } from '../flight/CameraRig';
+import { loadStarspaceAssets, type LoadedAssets } from '../rendering/AssetLoader';
 import { SceneManager } from '../rendering/SceneManager';
 import { ShipFactory, type ShipVisual } from '../rendering/ShipFactory';
 import { CockpitRig, type RadarBlip } from '../rendering/CockpitRig';
 import { VFXManager } from '../rendering/VFXManager';
+import { EngineTrailSystem } from '../rendering/EngineTrailSystem';
+import { PostProcessingPipeline } from '../rendering/PostProcessing';
+import { AudioEngine } from '../audio/AudioEngine';
 import { applyStandardDamage, type CombatTarget, type DamageResult } from '../combat/CombatEntity';
 import { ProjectileSystem } from '../combat/ProjectileSystem';
 import { WeaponSystem } from '../combat/WeaponSystem';
@@ -22,13 +26,17 @@ import { MenuOverlay } from '../ui/MenuOverlay';
 
 export type GameState = 'menu' | 'playing' | 'paused' | 'victory' | 'defeat';
 
+const _trailPos = new THREE.Vector3();
+const _activeTrailIds = new Set<string>();
+
 /**
  * Core game engine orchestrating fixed-timestep flight, combat, AI squadrons,
- * 3-phase mission director, title/pause/debrief menus, and HUD.
+ * 3-phase mission director, PBR assets, bloom, engine trails, Web Audio, and HUD.
  */
 export class Engine {
   readonly bus = new EventBus();
   readonly renderer: THREE.WebGLRenderer;
+  readonly assets: LoadedAssets;
   readonly sceneManager: SceneManager;
   readonly input: InputManager;
   readonly power: PowerSystem;
@@ -38,6 +46,9 @@ export class Engine {
   readonly playerVisual: ShipVisual;
   readonly cockpit: CockpitRig;
   readonly vfx: VFXManager;
+  readonly trails: EngineTrailSystem;
+  readonly postProcess: PostProcessingPipeline;
+  readonly audio: AudioEngine;
   readonly projectiles: ProjectileSystem;
   readonly weapons: WeaponSystem;
   readonly targeting: TargetingSystem;
@@ -92,17 +103,22 @@ export class Engine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.15;
+    this.renderer.toneMappingExposure = 1.1;
 
-    this.sceneManager = new SceneManager();
+    // Load optimized Art Bible PBR textures, skybox, planet map, and transparent sprites
+    this.assets = loadStarspaceAssets(this.renderer, (skyboxTex, envMap) => {
+      this.sceneManager.applySkyboxAndEnv(skyboxTex, envMap);
+    });
+
+    this.sceneManager = new SceneManager(this.assets);
     this.input = new InputManager(touchRoot);
     this.power = new PowerSystem(this.bus);
     this.flight = new FlightModel(this.bus);
     this.cameraRig = new CameraRig(window.innerWidth / window.innerHeight, this.bus);
-    this.shipFactory = new ShipFactory();
+    this.shipFactory = new ShipFactory(this.assets);
 
     this.playerVisual = this.shipFactory.createKestrel(false);
-    this.cockpit = new CockpitRig();
+    this.cockpit = new CockpitRig(this.assets);
     this.playerVisual.root.add(this.cockpit.group);
     this.sceneManager.scene.add(this.playerVisual.root);
 
@@ -127,25 +143,41 @@ export class Engine {
       },
     };
 
-    this.vfx = new VFXManager(this.sceneManager.scene, this.bus);
+    this.vfx = new VFXManager(this.sceneManager.scene, this.bus, this.assets.explosionSprite);
+    this.trails = new EngineTrailSystem(this.sceneManager.scene);
+    this.postProcess = new PostProcessingPipeline(
+      this.renderer,
+      this.sceneManager.scene,
+      this.cameraRig.camera,
+      isMobile
+    );
+    this.audio = new AudioEngine(this.bus);
+
     this.projectiles = new ProjectileSystem(this.sceneManager.scene, this.bus, this.vfx);
     this.weapons = new WeaponSystem(this.bus, this.projectiles, this.playerVisual.muzzleOffsets);
     this.targeting = new TargetingSystem();
     this.aiController = new AIController();
     this.mission = new MissionDirector(this.bus);
-    this.hud = new HUDController(hudRoot, this.bus);
+    this.hud = new HUDController(hudRoot, this.bus, this.assets.emblemUrl, () =>
+      this.audio.toggleMute()
+    );
 
-    this.menu = new MenuOverlay(menuRoot, {
-      onLaunch: (diff) => {
-        this.setDifficulty(diff);
-        this.startMission();
+    this.menu = new MenuOverlay(
+      menuRoot,
+      {
+        onLaunch: (diff) => {
+          this.audio.init();
+          this.setDifficulty(diff);
+          this.startMission();
+        },
+        onResume: () => this.resumeMission(),
+        onRestart: () => this.startMission(),
+        onMainMenu: () => this.returnToMenu(),
+        onToggleCamera: () => this.cameraRig.toggleMode(),
+        onSelectDifficulty: (diff) => this.setDifficulty(diff),
       },
-      onResume: () => this.resumeMission(),
-      onRestart: () => this.startMission(),
-      onMainMenu: () => this.returnToMenu(),
-      onToggleCamera: () => this.cameraRig.toggleMode(),
-      onSelectDifficulty: (diff) => this.setDifficulty(diff),
-    });
+      this.assets.emblemUrl
+    );
 
     this.buildCapitalShips();
     this.returnToMenu();
@@ -172,6 +204,10 @@ export class Engine {
       if (e.code === 'F1') { e.preventDefault(); this.setDifficulty('recruit'); }
       if (e.code === 'F2') { e.preventDefault(); this.setDifficulty('veteran'); }
       if (e.code === 'F3') { e.preventDefault(); this.setDifficulty('ace'); }
+      if (e.code === 'KeyN' && !e.repeat) {
+        const btn = document.getElementById('hud-audio-btn');
+        if (btn) btn.textContent = this.audio.muted ? 'SFX OFF' : 'SFX ON';
+      }
     });
 
     window.addEventListener('resize', this.handleResize);
@@ -248,6 +284,7 @@ export class Engine {
     this.clearAIShips();
     this.projectiles.clear();
     this.vfx.clear();
+    this.trails.clear();
     this.targeting.reset();
     this.weapons.reset();
     this.power.setPreset('balanced');
@@ -293,6 +330,7 @@ export class Engine {
     this.clearAIShips();
     this.projectiles.clear();
     this.vfx.clear();
+    this.trails.clear();
     this.buildCapitalShips();
     this.playerVisual.root.visible = false;
     this.hud.setVisible(false);
@@ -312,6 +350,7 @@ export class Engine {
     const h = window.innerHeight;
     this.renderer.setSize(w, h, false);
     this.cameraRig.resize(w / h);
+    this.postProcess.resize(w, h);
   };
 
   start(): void {
@@ -354,16 +393,46 @@ export class Engine {
     ];
   }
 
+  private updateEngineTrails(): void {
+    _activeTrailIds.clear();
+    const camPos = this.cameraRig.camera.position;
+
+    // Player twin ion trails (visible in 3rd-person chase view)
+    if (this.playerTarget.alive && this.cameraRig.mode === 'chase') {
+      const pColor = this.flight.isBoosting ? 0xfde047 : 0x5eead4;
+      const pWidth = this.flight.isBoosting ? 0.56 : 0.34;
+      for (const side of [-1, 1]) {
+        const id = `player-${side}`;
+        _activeTrailIds.add(id);
+        _trailPos
+          .set(side * 0.85, -0.05, 4.4)
+          .applyQuaternion(this.flight.quaternion)
+          .add(this.flight.position);
+        this.trails.updateTrail(id, _trailPos, camPos, pColor, pWidth, true);
+      }
+    }
+
+    // AI starfighter trails
+    for (const s of this.aiShips) {
+      if (!s.alive) continue;
+      _activeTrailIds.add(s.id);
+      _trailPos.set(0, 0, 4.2).applyQuaternion(s.quaternion).add(s.position);
+      const col = s.faction === 'ally' ? 0x38bdf8 : s.archetype === 'bomber' ? 0xf97316 : 0xff4d4d;
+      const w = s.archetype === 'bomber' ? 1.15 : 0.65;
+      this.trails.updateTrail(s.id, _trailPos, camPos, col, w, true);
+    }
+
+    this.trails.hideUnused(_activeTrailIds);
+  }
+
   private step(frameDt: number): void {
     const controls = this.input.poll();
 
-    // Handle pause toggle
     if (controls.pausePressed) {
       if (this.state === 'playing') this.pauseMission();
       else if (this.state === 'paused') this.resumeMission();
     }
 
-    // Cinematic orbiting camera on Title Screen / Victory / Defeat
     if (this.state === 'menu' || this.state === 'victory' || this.state === 'defeat') {
       this.menuOrbitAngle += frameDt * 0.14;
       const r = 560;
@@ -373,14 +442,15 @@ export class Engine {
       this.cameraRig.camera.lookAt(0, 15, -360);
       this.vfx.update(frameDt);
       this.sceneManager.update(frameDt, this.cameraRig.camera.position, new THREE.Vector3(0, 0, -20));
+      this.audio.updateContinuous(frameDt, false, 0, false, false, 0, false);
       return;
     }
 
     if (this.state === 'paused') {
+      this.audio.updateContinuous(frameDt, false, 0, false, false, 0, false);
       return;
     }
 
-    // --- Active Playing Simulation ---
     if (controls.toggleCamera) {
       this.cameraRig.toggleMode();
     }
@@ -457,7 +527,6 @@ export class Engine {
       if (this.state !== 'playing') break;
     }
 
-    // Sync player ship visual & thrusters
     this.playerVisual.root.position.copy(this.flight.position);
     this.playerVisual.root.quaternion.copy(this.flight.quaternion);
     const engineScaleZ = this.flight.isBoosting ? 2.2 : 0.7 + this.flight.throttle * 1.1;
@@ -469,7 +538,17 @@ export class Engine {
     }
 
     this.cameraRig.update(frameDt, this.flight);
+    this.updateEngineTrails();
     this.sceneManager.update(frameDt, this.flight.position, this.flight.velocity);
+    this.audio.updateContinuous(
+      frameDt,
+      true,
+      this.flight.throttle,
+      this.flight.isBoosting,
+      this.flight.isDrifting,
+      this.weapons.lockProgress,
+      this.weapons.isLocked
+    );
 
     const blips: RadarBlip[] = [
       {
@@ -541,6 +620,6 @@ export class Engine {
   }
 
   private render(): void {
-    this.renderer.render(this.sceneManager.scene, this.cameraRig.camera);
+    this.postProcess.render(this.sceneManager.scene, this.cameraRig.camera);
   }
 }

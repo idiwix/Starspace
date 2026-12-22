@@ -786,6 +786,33 @@ body,
   border-color: rgba(251, 113, 133, 0.7);
 }
 
+.menu-emblem {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  margin: 0 auto 6px auto;
+  display: block;
+  filter: drop-shadow(0 0 14px rgba(94, 234, 212, 0.45));
+}
+
+.hud-emblem {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+.hud-audio-btn {
+  pointer-events: auto;
+  cursor: pointer;
+  background: rgba(94, 234, 212, 0.14);
+  border: 1px solid rgba(94, 234, 212, 0.35);
+  color: var(--hud-cyan);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 3px;
+}
+
 .menu-eyebrow {
   font-family: var(--font-mono);
   font-size: 11px;

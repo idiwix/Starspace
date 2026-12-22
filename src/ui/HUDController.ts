@@ -86,8 +86,16 @@ export class HUDController {
   private damageVignetteTimer = 0;
   private commsTimer = 0;
 
-  constructor(root: HTMLElement, bus: EventBus) {
+  constructor(
+    root: HTMLElement,
+    bus: EventBus,
+    emblemUrl = '',
+    onToggleMute?: () => boolean
+  ) {
     this.root = root;
+    const emblemImg = emblemUrl
+      ? `<img src="${emblemUrl}" alt="Aegis" class="hud-emblem" />`
+      : '';
     root.innerHTML = `
       <div class="hud-damage-vignette" id="hud-damage-vignette"></div>
 
@@ -97,13 +105,15 @@ export class HUDController {
         A/D or Q/E: Roll &middot; W/S: Throttle<br/>
         Shift: Boost &middot; Space/C: Drift<br/>
         LMB/F: Lasers &middot; RMB/M: Missile &middot; X: Flares<br/>
-        T/Tab: Target &middot; 1-4: Power &middot; V: View &middot; Esc: Pause
+        T/Tab: Target &middot; 1-4: Power &middot; V: View &middot; N: Audio &middot; Esc: Pause
       </div>
 
       <div class="hud-panel hud-top-bar">
+        ${emblemImg}
         <span class="hud-badge">VX-7 KESTREL</span>
         <span class="hud-camera-tag" id="hud-camera-tag">1ST PERSON COCKPIT</span>
         <span class="hud-camera-tag" id="hud-diff-tag">VETERAN</span>
+        <button class="hud-audio-btn" id="hud-audio-btn">SFX ON</button>
         <span class="hud-drift-badge" id="hud-boost-badge">BOOST</span>
         <span class="hud-drift-badge" id="hud-drift-badge">DRIFT</span>
         <span id="hud-kills">KILLS 0</span>
@@ -302,6 +312,14 @@ export class HUDController {
       this.commsToastEl.classList.add('visible');
       this.commsTimer = 5.5;
     });
+
+    const audioBtn = root.querySelector<HTMLButtonElement>('#hud-audio-btn');
+    if (audioBtn && onToggleMute) {
+      audioBtn.addEventListener('click', () => {
+        const muted = onToggleMute();
+        audioBtn.textContent = muted ? 'SFX OFF' : 'SFX ON';
+      });
+    }
   }
 
   setVisible(visible: boolean): void {

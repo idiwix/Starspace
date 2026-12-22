@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { TUNING } from '../config/tuning';
 import type { FlightModel } from '../flight/FlightModel';
 import type { PowerSystem } from '../flight/PowerSystem';
+import type { LoadedAssets } from './AssetLoader';
 
 export interface RadarBlip {
   x: number;
@@ -13,8 +14,8 @@ export interface RadarBlip {
 
 /**
  * First-person 3D starfighter cockpit mounted inside the player VX-7 Kestrel.
- * Includes canopy frame struts, glare shield, moving stick & throttle, and
- * working diegetic MFD instruments + live 3D-projected forward radar display.
+ * Uses Art Bible PBR console panel textures, animated stick & throttle,
+ * and working diegetic MFD instruments + live 3D-projected forward radar.
  */
 export class CockpitRig {
   readonly group = new THREE.Group();
@@ -37,15 +38,21 @@ export class CockpitRig {
 
   private mfdTimer = 0;
 
-  constructor() {
+  constructor(assets?: LoadedAssets) {
     const frameMat = new THREE.MeshStandardMaterial({
-      color: 0x1a222d,
+      color: 0x263140,
+      map: assets?.cockpitAlbedo ?? null,
+      normalMap: assets?.cockpitNormal ?? null,
+      normalScale: new THREE.Vector2(0.8, 0.8),
       roughness: 0.55,
-      metalness: 0.72,
+      metalness: 0.62,
     });
     const darkTrimMat = new THREE.MeshStandardMaterial({
-      color: 0x0f151e,
-      roughness: 0.7,
+      color: 0x3b4756,
+      map: assets?.cockpitAlbedo ?? null,
+      normalMap: assets?.cockpitNormal ?? null,
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      roughness: 0.62,
       metalness: 0.5,
     });
     const accentGlowMat = new THREE.MeshBasicMaterial({
