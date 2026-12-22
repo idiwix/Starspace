@@ -7,12 +7,18 @@ import { FlightModel } from '../flight/FlightModel';
 import { CameraRig } from '../flight/CameraRig';
 import { SceneManager } from '../rendering/SceneManager';
 import { ShipFactory, type ShipVisual } from '../rendering/ShipFactory';
-import { CockpitRig } from '../rendering/CockpitRig';
+import { CockpitRig, type RadarBlip } from '../rendering/CockpitRig';
+import { VFXManager } from '../rendering/VFXManager';
+import { applyStandardDamage, type CombatTarget, type DamageResult } from '../combat/CombatEntity';
+import { ProjectileSystem } from '../combat/ProjectileSystem';
+import { WeaponSystem } from '../combat/WeaponSystem';
+import { TargetingSystem } from '../combat/TargetingSystem';
+import { TargetDrone } from '../combat/TargetDrone';
 import { HUDController } from '../ui/HUDController';
 
 /**
- * Core game engine orchestrating the fixed-timestep simulation loop,
- * renderer lifecycle, player starfighter, cockpit/chase views, and HUD.
+ * Core game engine orchestrating fixed-timestep flight, combat weapons,
+ * pooled projectiles, targeting, VFX, cockpit/chase cameras, and HUD.
  */
 export class Engine {
   readonly bus = new EventBus();
@@ -25,7 +31,15 @@ export class Engine {
   readonly shipFactory: ShipFactory;
   readonly playerVisual: ShipVisual;
   readonly cockpit: CockpitRig;
+  readonly vfx: VFXManager;
+  readonly projectiles: ProjectileSystem;
+  readonly weapons: WeaponSystem;
+  readonly targeting: TargetingSystem;
   readonly hud: HUDController;
+
+  readonly playerTarget: CombatTarget;
+  readonly drones: TargetDrone[] = [];
+  kills = 0;
 
   private rafId = 0;
   private lastTime = 0;
@@ -66,11 +80,60 @@ export class Engine {
     this.playerVisual.root.add(this.cockpit.group);
     this.sceneManager.scene.add(this.playerVisual.root);
 
-    this.hud = new HUDController(hudRoot);
+    // Player combat representation
+    const flightRef = this.flight;
+    this.playerTarget = {
+      id: 'player',
+      name: 'VX-7 KESTREL',
+      faction: 'ally',
+      archetype: 'player',
+      position: flightRef.position,
+      velocity: flightRef.velocity,
+      radius: 4.8,
+      shield: TUNING.combat.playerMaxShield,
+      maxShield: TUNING.combat.playerMaxShield,
+      hull: TUNING.combat.playerMaxHull,
+      maxHull: TUNING.combat.playerMaxHull,
+      alive: true,
+      targetable: true,
+      shieldRegenTimer: 0,
+      applyDamage(amount: number, shieldResist = 1.0): DamageResult {
+        return applyStandardDamage(this, amount, shieldResist);
+      },
+    };
+
+    // Combat systems
+    this.vfx = new VFXManager(this.sceneManager.scene, this.bus);
+    this.projectiles = new ProjectileSystem(this.sceneManager.scene, this.bus, this.vfx);
+    this.weapons = new WeaponSystem(this.bus, this.projectiles, this.playerVisual.muzzleOffsets);
+    this.targeting = new TargetingSystem();
+
+    this.hud = new HUDController(hudRoot, this.bus);
     this.applyCameraModeVisuals();
 
+    this.spawnMilestone2Drones();
+
     this.bus.on('cameraChanged', () => this.applyCameraModeVisuals());
+    this.bus.on('hitConfirm', ({ kill }) => {
+      if (kill) this.kills++;
+    });
+
     window.addEventListener('resize', this.handleResize);
+  }
+
+  private spawnMilestone2Drones(): void {
+    const configs: [THREE.Vector3, number, number, boolean][] = [
+      [new THREE.Vector3(0, 22, -110), 75, 0.42, false],
+      [new THREE.Vector3(95, 42, -230), 115, -0.36, true],
+      [new THREE.Vector3(-105, 16, -260), 105, 0.34, false],
+      [new THREE.Vector3(25, -18, -360), 130, -0.3, true],
+      [new THREE.Vector3(-35, 58, -190), 90, 0.48, false],
+    ];
+    configs.forEach(([center, radius, speed, firesMissiles], i) => {
+      const d = new TargetDrone(i + 1, center, radius, speed, firesMissiles);
+      this.drones.push(d);
+      this.sceneManager.scene.add(d.mesh);
+    });
   }
 
   private applyCameraModeVisuals(): void {
@@ -126,20 +189,59 @@ export class Engine {
       this.power.setPreset(controls.powerPreset);
     }
 
-    // Fixed-timestep physics accumulator
+    const allTargets: CombatTarget[] = [this.playerTarget, ...this.drones];
+
+    if (controls.cycleTarget) {
+      this.targeting.cycleTarget(this.flight.position, this.drones);
+    }
+
+    // Fixed-timestep physics & combat simulation
     this.accumulator += frameDt;
     const fixedDt = TUNING.sim.fixedDt;
     while (this.accumulator >= fixedDt) {
       this.flight.update(fixedDt, controls, this.power);
+
+      // Player shield regeneration (scaled by Shields power)
+      if (this.playerTarget.alive) {
+        if (this.playerTarget.shieldRegenTimer > 0) {
+          this.playerTarget.shieldRegenTimer -= fixedDt;
+        } else if (this.playerTarget.shield < this.playerTarget.maxShield) {
+          this.playerTarget.shield = Math.min(
+            this.playerTarget.maxShield,
+            this.playerTarget.shield +
+              TUNING.combat.shieldRegenPerSec * this.power.shieldRegenMult * fixedDt
+          );
+        }
+      } else {
+        // In Milestone 2 test range, auto-repair player after destruction
+        this.playerTarget.alive = true;
+        this.playerTarget.shield = this.playerTarget.maxShield;
+        this.playerTarget.hull = this.playerTarget.maxHull;
+      }
+
+      for (const drone of this.drones) {
+        drone.update(fixedDt, this.playerTarget, this.projectiles);
+      }
+
+      this.targeting.update(this.flight.position, this.flight.velocity, this.drones);
+      this.weapons.update(
+        fixedDt,
+        controls,
+        this.flight,
+        this.power,
+        this.targeting.currentTarget,
+        this.playerTarget.id
+      );
+      this.projectiles.update(fixedDt, allTargets, this.playerTarget, this.power.shieldResistMult);
+      this.vfx.update(fixedDt);
+
       this.accumulator -= fixedDt;
     }
 
-    // Sync player ship transform & thruster glow intensity
+    // Sync player ship transform & thruster glow
     this.playerVisual.root.position.copy(this.flight.position);
     this.playerVisual.root.quaternion.copy(this.flight.quaternion);
-    const engineScaleZ = this.flight.isBoosting
-      ? 2.2
-      : 0.7 + this.flight.throttle * 1.1;
+    const engineScaleZ = this.flight.isBoosting ? 2.2 : 0.7 + this.flight.throttle * 1.1;
     for (const glow of this.playerVisual.engineGlows) {
       glow.scale.set(1, engineScaleZ, 1);
       (glow.material as THREE.MeshBasicMaterial).color.setHex(
@@ -150,15 +252,41 @@ export class Engine {
     this.cameraRig.update(frameDt, this.flight);
     this.sceneManager.update(frameDt, this.flight.position, this.flight.velocity);
 
-    const blips = this.sceneManager.landmarks;
+    // Combine radar blips (landmarks + active hostiles)
+    const blips: RadarBlip[] = [...this.sceneManager.landmarks];
+    for (const d of this.drones) {
+      if (!d.alive) continue;
+      blips.push({
+        x: d.position.x,
+        y: d.position.y,
+        z: d.position.z,
+        kind: 'enemy',
+        selected: this.targeting.currentTarget?.id === d.id,
+      });
+    }
+
     this.cockpit.update(
       frameDt,
       this.flight,
       this.power,
-      { shieldPct: 1, hullPct: 1, heatPct: 0, missiles: TUNING.combat.missileMaxAmmo },
+      {
+        shieldPct: this.playerTarget.shield / this.playerTarget.maxShield,
+        hullPct: this.playerTarget.hull / this.playerTarget.maxHull,
+        heatPct: this.weapons.heat / 100,
+        missiles: this.weapons.missileAmmo,
+      },
       blips
     );
-    this.hud.update(frameDt, this.flight, this.power, controls, blips);
+
+    this.hud.update(frameDt, this.flight, this.power, controls, blips, {
+      player: this.playerTarget,
+      weapons: this.weapons,
+      targeting: this.targeting,
+      camera: this.cameraRig.camera,
+      incomingMissile: this.projectiles.incomingMissileWarning,
+      incomingDist: this.projectiles.incomingMissileDist,
+      kills: this.kills,
+    });
   }
 
   private render(): void {

@@ -129,17 +129,17 @@ body,
 /* Bottom Flight Telemetry */
 .hud-bottom-center {
   position: absolute;
-  bottom: calc(14px + var(--safe-bottom));
+  bottom: calc(8px + var(--safe-bottom));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
   align-items: flex-end;
-  gap: 14px;
+  gap: 12px;
 }
 
 .hud-radar-wrap {
-  width: 126px;
-  height: 126px;
+  width: 98px;
+  height: 98px;
   border-radius: 50%;
   position: relative;
   padding: 4px;
@@ -149,23 +149,24 @@ body,
 }
 
 .hud-radar-canvas {
-  width: 116px;
-  height: 116px;
+  width: 90px;
+  height: 90px;
   border-radius: 50%;
 }
 
 .hud-telemetry-block {
-  padding: 8px 12px;
-  min-width: 170px;
+  padding: 7px 11px;
+  min-width: 164px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .hud-metric-row {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
+  gap: 12px;
   font-size: 11px;
   color: #9fb7cc;
 }
@@ -465,9 +466,209 @@ body,
   font-weight: 700;
 }
 
+/* ---------- Combat HUD Overlays ---------- */
+
+.hud-combat-right {
+  position: absolute;
+  bottom: calc(14px + var(--safe-bottom));
+  right: calc(14px + var(--safe-right));
+  padding: 8px 12px;
+  min-width: 175px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hud-combat-left {
+  position: absolute;
+  bottom: calc(14px + var(--safe-bottom));
+  left: calc(14px + var(--safe-left));
+  padding: 8px 12px;
+  min-width: 175px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hud-overheat-warn {
+  color: #fb7185;
+  font-weight: 700;
+  animation: pulseWarn 0.45s infinite alternate;
+}
+
+@keyframes pulseWarn {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+.hud-target-bracket {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 56px;
+  height: 56px;
+  margin-left: -28px;
+  margin-top: -28px;
+  border: 1.5px solid var(--hud-red);
+  border-radius: 4px;
+  box-shadow: 0 0 10px rgba(251, 113, 133, 0.35);
+  display: none;
+}
+
+.hud-target-bracket.locked {
+  border-color: #fbbf24;
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.7);
+}
+
+.hud-target-meta {
+  position: absolute;
+  left: 62px;
+  top: -6px;
+  min-width: 140px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #fecdd3;
+  text-shadow: 0 1px 4px #000;
+  white-space: nowrap;
+}
+
+.hud-target-mini-bar {
+  width: 96px;
+  height: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  margin-top: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.hud-target-mini-fill {
+  height: 100%;
+  width: 100%;
+}
+
+.hud-target-mini-fill.shd { background: #38bdf8; }
+.hud-target-mini-fill.hull { background: #fb7185; }
+
+.hud-lead-pip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  margin-top: -12px;
+  border: 1.5px dashed #fbbf24;
+  border-radius: 50%;
+  display: none;
+}
+
+.hud-lead-pip::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  margin-top: -2px;
+  border-radius: 50%;
+  background: #fbbf24;
+}
+
+.hud-lock-diamond {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 68px;
+  height: 68px;
+  margin-left: -34px;
+  margin-top: -34px;
+  border: 2px solid #fbbf24;
+  transform: rotate(45deg);
+  display: none;
+}
+
+.hud-offscreen-arrow {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-bottom: 16px solid var(--hud-red);
+  margin-left: -8px;
+  margin-top: -8px;
+  display: none;
+}
+
+.hud-hit-marker {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  margin-left: -13px;
+  margin-top: -13px;
+  opacity: 0;
+  transition: opacity 0.08s ease;
+}
+
+.hud-hit-marker::before,
+.hud-hit-marker::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 2px;
+  background: currentColor;
+}
+
+.hud-hit-marker::before {
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+.hud-hit-marker::after {
+  transform: translate(-50%, -50%) rotate(-45deg);
+}
+
+.hud-warning-banner {
+  position: absolute;
+  top: calc(58px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 16px;
+  border-radius: 4px;
+  background: rgba(153, 27, 27, 0.85);
+  border: 1px solid #fb7185;
+  color: #fff1f2;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  display: none;
+  animation: pulseWarn 0.35s infinite alternate;
+}
+
+.hud-damage-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  box-shadow: inset 0 0 90px rgba(56, 189, 248, 0.65);
+}
+
+.hud-damage-vignette.hull {
+  box-shadow: inset 0 0 110px rgba(244, 63, 94, 0.78);
+}
+
 /* Responsive compact layout for small landscape phones */
 @media (max-width: 900px), (max-height: 500px) {
-  .hud-controls-hint {
+  .hud-controls-hint,
+  .hud-combat-left,
+  .hud-combat-right {
     display: none;
   }
   .hud-radar-wrap {
