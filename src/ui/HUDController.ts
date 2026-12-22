@@ -88,6 +88,7 @@ export class HUDController {
       <div class="hud-panel hud-top-bar">
         <span class="hud-badge">VX-7 KESTREL</span>
         <span class="hud-camera-tag" id="hud-camera-tag">1ST PERSON COCKPIT</span>
+        <span class="hud-camera-tag" id="hud-diff-tag">VETERAN</span>
         <span class="hud-drift-badge" id="hud-boost-badge">BOOST</span>
         <span class="hud-drift-badge" id="hud-drift-badge">DRIFT</span>
         <span id="hud-kills">KILLS 0</span>

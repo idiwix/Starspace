@@ -133,12 +133,23 @@ export class CameraRig {
       }
     }
 
-    // 3. Apply screen shake
+    // 3. Apply screen shake (keep translational shake subtle in cockpit so camera stays inside canopy)
     if (this.shakeIntensity > 0.002) {
       this.shakeTime += dt * 42;
       const amp = this.shakeIntensity * this.shakeIntensity;
-      const sx = (Math.sin(this.shakeTime * 1.7) + Math.cos(this.shakeTime * 3.1)) * 0.5 * cfg.maxShakeOffset * amp;
-      const sy = (Math.cos(this.shakeTime * 2.3) + Math.sin(this.shakeTime * 2.9)) * 0.5 * cfg.maxShakeOffset * amp;
+      const posScale = this.mode === 'cockpit' ? 0.14 : 1.0;
+      const sx =
+        (Math.sin(this.shakeTime * 1.7) + Math.cos(this.shakeTime * 3.1)) *
+        0.5 *
+        cfg.maxShakeOffset *
+        amp *
+        posScale;
+      const sy =
+        (Math.cos(this.shakeTime * 2.3) + Math.sin(this.shakeTime * 2.9)) *
+        0.5 *
+        cfg.maxShakeOffset *
+        amp *
+        posScale;
       const sr = Math.sin(this.shakeTime * 2.7) * cfg.maxShakeRoll * amp;
 
       _offset.set(sx, sy, 0).applyQuaternion(this.camera.quaternion);

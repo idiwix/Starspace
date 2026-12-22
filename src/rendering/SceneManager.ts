@@ -33,18 +33,23 @@ export class SceneManager {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0x88b4e8, 0x1a1426, 0.72);
+    const hemi = new THREE.HemisphereLight(0x9ec5f8, 0x2c2440, 1.05);
     this.scene.add(hemi);
 
     // Primary star sun key light
-    const sun = new THREE.DirectionalLight(0xfff1dc, 2.2);
+    const sun = new THREE.DirectionalLight(0xfff1dc, 2.3);
     sun.position.set(600, 420, -900);
     this.scene.add(sun);
 
     // Cool nebula rim fill
-    const rim = new THREE.DirectionalLight(0x38bdf8, 0.75);
+    const rim = new THREE.DirectionalLight(0x38bdf8, 1.05);
     rim.position.set(-500, -250, 700);
     this.scene.add(rim);
+
+    // Subtle warm battle-horizon back-fill
+    const warmFill = new THREE.DirectionalLight(0xf97316, 0.45);
+    warmFill.position.set(420, -180, 620);
+    this.scene.add(warmFill);
   }
 
   private setupStarfield(): void {
@@ -195,49 +200,29 @@ export class SceneManager {
   }
 
   /**
-   * Adds navigational rings and an orbital relay station in the sector so the player
-   * has strong spatial scale references for testing boost, drift, and rolls.
+   * Adds subtle perimeter orbital nav-buoys framing the fleet engagement corridor.
    */
   private setupFlightTestRings(): void {
-    const ringMat = new THREE.MeshStandardMaterial({
+    const buoyMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 0.75,
-      roughness: 0.3,
-      metalness: 0.6,
+      emissiveIntensity: 0.55,
+      roughness: 0.35,
+      metalness: 0.65,
     });
 
-    const ringCoords: [number, number, number][] = [
-      [0, 18, 60],
-      [35, 34, -95],
-      [-55, 12, -260],
-      [20, -10, -440],
-      [140, 48, -320],
+    const flankCoords: [number, number, number][] = [
+      [-420, 65, -220],
+      [420, 65, -220],
+      [-480, -35, -720],
+      [480, -35, -720],
     ];
 
-    ringCoords.forEach(([x, y, z], idx) => {
-      const torus = new THREE.Mesh(new THREE.TorusGeometry(22, 0.85, 8, 28), ringMat);
-      torus.position.set(x, y, z);
-      torus.rotation.y = idx * 0.25;
-      this.scene.add(torus);
-      this.landmarks.push({ x, y, z, kind: 'landmark' });
+    flankCoords.forEach(([x, y, z]) => {
+      const pylon = new THREE.Mesh(new THREE.OctahedronGeometry(7, 0), buoyMat);
+      pylon.position.set(x, y, z);
+      this.scene.add(pylon);
     });
-
-    // Orbital Relay Beacon landmark at center-north
-    const station = new THREE.Group();
-    station.position.set(0, 65, -620);
-    const coreMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.5, metalness: 0.7 });
-    const spine = new THREE.Mesh(new THREE.CylinderGeometry(8, 11, 110, 12), coreMat);
-    const habRing = new THREE.Mesh(new THREE.TorusGeometry(42, 4.5, 10, 32), coreMat);
-    habRing.rotation.x = Math.PI / 2;
-    const beaconGlow = new THREE.Mesh(
-      new THREE.SphereGeometry(9, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0xfbbf24 })
-    );
-    beaconGlow.position.y = 60;
-    station.add(spine, habRing, beaconGlow);
-    this.scene.add(station);
-    this.landmarks.push({ x: 0, y: 65, z: -620, kind: 'objective' });
   }
 
   update(dt: number, playerPos: THREE.Vector3, playerVel: THREE.Vector3): void {

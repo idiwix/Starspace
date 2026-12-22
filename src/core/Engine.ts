@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { TUNING } from '../config/tuning';
+import { TUNING, type DifficultyLevel } from '../config/tuning';
 import { EventBus } from './EventBus';
 import { InputManager } from '../input/InputManager';
 import { PowerSystem } from '../flight/PowerSystem';
@@ -13,12 +13,14 @@ import { applyStandardDamage, type CombatTarget, type DamageResult } from '../co
 import { ProjectileSystem } from '../combat/ProjectileSystem';
 import { WeaponSystem } from '../combat/WeaponSystem';
 import { TargetingSystem } from '../combat/TargetingSystem';
-import { TargetDrone } from '../combat/TargetDrone';
+import { AIShip } from '../entities/AIShip';
+import { CapitalShip } from '../entities/CapitalShip';
+import { AIController } from '../ai/AIController';
 import { HUDController } from '../ui/HUDController';
 
 /**
  * Core game engine orchestrating fixed-timestep flight, combat weapons,
- * pooled projectiles, targeting, VFX, cockpit/chase cameras, and HUD.
+ * pooled projectiles, targeting, tactical AI squadrons, capital ships, VFX, and HUD.
  */
 export class Engine {
   readonly bus = new EventBus();
@@ -35,10 +37,15 @@ export class Engine {
   readonly projectiles: ProjectileSystem;
   readonly weapons: WeaponSystem;
   readonly targeting: TargetingSystem;
+  readonly aiController: AIController;
   readonly hud: HUDController;
 
   readonly playerTarget: CombatTarget;
-  readonly drones: TargetDrone[] = [];
+  readonly aiShips: AIShip[] = [];
+  alliedCapital!: CapitalShip;
+  enemyCapital!: CapitalShip;
+
+  difficulty: DifficultyLevel = 'veteran';
   kills = 0;
 
   private rafId = 0;
@@ -46,6 +53,7 @@ export class Engine {
   private accumulator = 0;
   private fpsFrames = 0;
   private fpsTimer = 0;
+  private spawnCounter = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -102,38 +110,106 @@ export class Engine {
       },
     };
 
-    // Combat systems
+    // Combat & AI systems
     this.vfx = new VFXManager(this.sceneManager.scene, this.bus);
     this.projectiles = new ProjectileSystem(this.sceneManager.scene, this.bus, this.vfx);
     this.weapons = new WeaponSystem(this.bus, this.projectiles, this.playerVisual.muzzleOffsets);
     this.targeting = new TargetingSystem();
-
+    this.aiController = new AIController();
     this.hud = new HUDController(hudRoot, this.bus);
-    this.applyCameraModeVisuals();
 
-    this.spawnMilestone2Drones();
+    this.setupFleetSkirmish();
+    this.applyCameraModeVisuals();
+    this.setDifficulty('veteran');
 
     this.bus.on('cameraChanged', () => this.applyCameraModeVisuals());
     this.bus.on('hitConfirm', ({ kill }) => {
       if (kill) this.kills++;
     });
 
+    // Quick difficulty switch hotkeys (F1/F2/F3) for testing
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'F1') { e.preventDefault(); this.setDifficulty('recruit'); }
+      if (e.code === 'F2') { e.preventDefault(); this.setDifficulty('veteran'); }
+      if (e.code === 'F3') { e.preventDefault(); this.setDifficulty('ace'); }
+    });
+
     window.addEventListener('resize', this.handleResize);
   }
 
-  private spawnMilestone2Drones(): void {
-    const configs: [THREE.Vector3, number, number, boolean][] = [
-      [new THREE.Vector3(0, 22, -110), 75, 0.42, false],
-      [new THREE.Vector3(95, 42, -230), 115, -0.36, true],
-      [new THREE.Vector3(-105, 16, -260), 105, 0.34, false],
-      [new THREE.Vector3(25, -18, -360), 130, -0.3, true],
-      [new THREE.Vector3(-35, 58, -190), 90, 0.48, false],
-    ];
-    configs.forEach(([center, radius, speed, firesMissiles], i) => {
-      const d = new TargetDrone(i + 1, center, radius, speed, firesMissiles);
-      this.drones.push(d);
-      this.sceneManager.scene.add(d.mesh);
-    });
+  setDifficulty(level: DifficultyLevel): void {
+    this.difficulty = level;
+    const diff = TUNING.ai.difficulties[level];
+    this.playerTarget.maxShield = Math.round(TUNING.combat.playerMaxShield * diff.playerShieldScale);
+    this.playerTarget.shield = Math.min(this.playerTarget.shield, this.playerTarget.maxShield);
+    const el = document.getElementById('hud-diff-tag');
+    if (el) el.textContent = diff.label.toUpperCase();
+  }
+
+  spawnAIShip(
+    archetype: 'wingman' | 'fighter' | 'interceptor' | 'bomber',
+    callsign: string,
+    pos: THREE.Vector3,
+    squadId: string,
+    slotIndex: number
+  ): AIShip {
+    const faction = archetype === 'wingman' ? 'ally' : 'enemy';
+    const visual =
+      archetype === 'wingman'
+        ? this.shipFactory.createKestrel(true)
+        : archetype === 'fighter'
+          ? this.shipFactory.createJackal()
+          : archetype === 'interceptor'
+            ? this.shipFactory.createViper()
+            : this.shipFactory.createAnvil();
+
+    this.sceneManager.scene.add(visual.root);
+    const id = `${archetype}-${++this.spawnCounter}`;
+    const ship = new AIShip(id, callsign, faction, archetype, visual, pos, squadId, slotIndex);
+    this.aiShips.push(ship);
+    return ship;
+  }
+
+  private setupFleetSkirmish(): void {
+    // Spawn player ahead of Allied Flagship facing Enemy Dreadnought
+    this.flight.reset(new THREE.Vector3(0, 32, 360), new THREE.Vector3(0, 20, -680));
+
+    // Allied Flagship ACS Solstice (cleanly framed off port-aft flank)
+    this.alliedCapital = new CapitalShip(
+      'acs-solstice',
+      'ally',
+      this.shipFactory,
+      new THREE.Vector3(-155, -24, 660),
+      0
+    );
+    this.sceneManager.scene.add(this.alliedCapital.visual.root);
+
+    // Enemy Capital Ship VDS Dreadspire facing Solstice
+    this.enemyCapital = new CapitalShip(
+      'vds-dreadspire',
+      'enemy',
+      this.shipFactory,
+      new THREE.Vector3(35, 25, -720),
+      Math.PI
+    );
+    this.sceneManager.scene.add(this.enemyCapital.visual.root);
+
+    // Allied Wingmen (Vanguard Flight)
+    this.spawnAIShip('wingman', 'VANGUARD-2 SABLE', new THREE.Vector3(-32, 38, 385), 'vanguard', 0);
+    this.spawnAIShip('wingman', 'VANGUARD-3 ROOK', new THREE.Vector3(32, 26, 385), 'vanguard', 1);
+
+    // Enemy Fighter Squadron (Jackals in Wedge)
+    this.spawnAIShip('fighter', 'JACKAL-1', new THREE.Vector3(-80, 45, -190), 'alpha', 0);
+    this.spawnAIShip('fighter', 'JACKAL-2', new THREE.Vector3(-115, 52, -215), 'alpha', 1);
+    this.spawnAIShip('fighter', 'JACKAL-3', new THREE.Vector3(-45, 38, -215), 'alpha', 2);
+
+    // Enemy Interceptor Flight (Vipers)
+    this.spawnAIShip('interceptor', 'VIPER-1', new THREE.Vector3(110, 62, -250), 'beta', 0);
+    this.spawnAIShip('interceptor', 'VIPER-2', new THREE.Vector3(140, 50, -275), 'beta', 1);
+
+    // Enemy Bomber Flight (Anvils targeting Solstice)
+    this.spawnAIShip('bomber', 'ANVIL-1', new THREE.Vector3(0, 72, -460), 'gamma', 0);
+    this.spawnAIShip('bomber', 'ANVIL-2', new THREE.Vector3(38, 66, -490), 'gamma', 1);
   }
 
   private applyCameraModeVisuals(): void {
@@ -179,6 +255,17 @@ export class Engine {
     }
   }
 
+  private collectCombatants(): CombatTarget[] {
+    return [
+      this.playerTarget,
+      ...this.aiShips,
+      this.alliedCapital,
+      ...this.alliedCapital.allSubsystems,
+      this.enemyCapital,
+      ...this.enemyCapital.allSubsystems,
+    ];
+  }
+
   private step(frameDt: number): void {
     const controls = this.input.poll();
 
@@ -189,19 +276,20 @@ export class Engine {
       this.power.setPreset(controls.powerPreset);
     }
 
-    const allTargets: CombatTarget[] = [this.playerTarget, ...this.drones];
+    const allCombatants = this.collectCombatants();
+    const hostiles = allCombatants.filter((c) => c.faction === 'enemy' && c.alive && c.targetable);
 
     if (controls.cycleTarget) {
-      this.targeting.cycleTarget(this.flight.position, this.drones);
+      this.targeting.cycleTarget(this.flight.position, hostiles);
     }
 
-    // Fixed-timestep physics & combat simulation
+    // Fixed-timestep simulation
     this.accumulator += frameDt;
     const fixedDt = TUNING.sim.fixedDt;
     while (this.accumulator >= fixedDt) {
       this.flight.update(fixedDt, controls, this.power);
 
-      // Player shield regeneration (scaled by Shields power)
+      // Player shield regen
       if (this.playerTarget.alive) {
         if (this.playerTarget.shieldRegenTimer > 0) {
           this.playerTarget.shieldRegenTimer -= fixedDt;
@@ -213,17 +301,28 @@ export class Engine {
           );
         }
       } else {
-        // In Milestone 2 test range, auto-repair player after destruction
+        // Skirmish auto-respawn in Milestone 3 (full win/lose states arrive in Milestone 4)
         this.playerTarget.alive = true;
         this.playerTarget.shield = this.playerTarget.maxShield;
         this.playerTarget.hull = this.playerTarget.maxHull;
       }
 
-      for (const drone of this.drones) {
-        drone.update(fixedDt, this.playerTarget, this.projectiles);
-      }
+      this.aiController.update(
+        fixedDt,
+        this.aiShips,
+        allCombatants,
+        this.playerTarget,
+        this.flight.quaternion,
+        this.alliedCapital,
+        this.enemyCapital,
+        this.projectiles,
+        this.difficulty
+      );
 
-      this.targeting.update(this.flight.position, this.flight.velocity, this.drones);
+      this.alliedCapital.update(fixedDt, allCombatants, this.projectiles, this.difficulty);
+      this.enemyCapital.update(fixedDt, allCombatants, this.projectiles, this.difficulty);
+
+      this.targeting.update(this.flight.position, this.flight.velocity, hostiles);
       this.weapons.update(
         fixedDt,
         controls,
@@ -232,13 +331,18 @@ export class Engine {
         this.targeting.currentTarget,
         this.playerTarget.id
       );
-      this.projectiles.update(fixedDt, allTargets, this.playerTarget, this.power.shieldResistMult);
+      this.projectiles.update(
+        fixedDt,
+        allCombatants,
+        this.playerTarget,
+        this.power.shieldResistMult
+      );
       this.vfx.update(fixedDt);
 
       this.accumulator -= fixedDt;
     }
 
-    // Sync player ship transform & thruster glow
+    // Sync player ship visual & thrusters
     this.playerVisual.root.position.copy(this.flight.position);
     this.playerVisual.root.quaternion.copy(this.flight.quaternion);
     const engineScaleZ = this.flight.isBoosting ? 2.2 : 0.7 + this.flight.throttle * 1.1;
@@ -252,16 +356,48 @@ export class Engine {
     this.cameraRig.update(frameDt, this.flight);
     this.sceneManager.update(frameDt, this.flight.position, this.flight.velocity);
 
-    // Combine radar blips (landmarks + active hostiles)
-    const blips: RadarBlip[] = [...this.sceneManager.landmarks];
-    for (const d of this.drones) {
-      if (!d.alive) continue;
+    // Build radar blips for allies, enemies, capital ships, and objectives
+    const blips: RadarBlip[] = [
+      {
+        x: this.alliedCapital.position.x,
+        y: this.alliedCapital.position.y,
+        z: this.alliedCapital.position.z,
+        kind: 'ally',
+      },
+      {
+        x: this.enemyCapital.position.x,
+        y: this.enemyCapital.position.y,
+        z: this.enemyCapital.position.z,
+        kind: 'capital',
+      },
+    ];
+    for (const s of this.aiShips) {
+      if (!s.alive) continue;
       blips.push({
-        x: d.position.x,
-        y: d.position.y,
-        z: d.position.z,
-        kind: 'enemy',
-        selected: this.targeting.currentTarget?.id === d.id,
+        x: s.position.x,
+        y: s.position.y,
+        z: s.position.z,
+        kind: s.faction === 'ally' ? 'ally' : 'enemy',
+        selected: this.targeting.currentTarget?.id === s.id,
+      });
+    }
+    for (const gen of this.enemyCapital.shieldGenerators) {
+      if (!gen.alive) continue;
+      blips.push({
+        x: gen.position.x,
+        y: gen.position.y,
+        z: gen.position.z,
+        kind: 'objective',
+        selected: this.targeting.currentTarget?.id === gen.id,
+      });
+    }
+    if (this.enemyCapital.reactor && this.enemyCapital.reactor.targetable) {
+      blips.push({
+        x: this.enemyCapital.reactor.position.x,
+        y: this.enemyCapital.reactor.position.y,
+        z: this.enemyCapital.reactor.position.z,
+        kind: 'objective',
+        selected: this.targeting.currentTarget?.id === this.enemyCapital.reactor.id,
       });
     }
 
