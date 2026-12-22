@@ -16,11 +16,15 @@ import { TargetingSystem } from '../combat/TargetingSystem';
 import { AIShip } from '../entities/AIShip';
 import { CapitalShip } from '../entities/CapitalShip';
 import { AIController } from '../ai/AIController';
+import { MissionDirector, type MissionSnapshot } from '../mission/MissionDirector';
 import { HUDController } from '../ui/HUDController';
+import { MenuOverlay } from '../ui/MenuOverlay';
+
+export type GameState = 'menu' | 'playing' | 'paused' | 'victory' | 'defeat';
 
 /**
- * Core game engine orchestrating fixed-timestep flight, combat weapons,
- * pooled projectiles, targeting, tactical AI squadrons, capital ships, VFX, and HUD.
+ * Core game engine orchestrating fixed-timestep flight, combat, AI squadrons,
+ * 3-phase mission director, title/pause/debrief menus, and HUD.
  */
 export class Engine {
   readonly bus = new EventBus();
@@ -38,13 +42,16 @@ export class Engine {
   readonly weapons: WeaponSystem;
   readonly targeting: TargetingSystem;
   readonly aiController: AIController;
+  readonly mission: MissionDirector;
   readonly hud: HUDController;
+  readonly menu: MenuOverlay;
 
   readonly playerTarget: CombatTarget;
   readonly aiShips: AIShip[] = [];
   alliedCapital!: CapitalShip;
   enemyCapital!: CapitalShip;
 
+  state: GameState = 'menu';
   difficulty: DifficultyLevel = 'veteran';
   kills = 0;
 
@@ -54,11 +61,23 @@ export class Engine {
   private fpsFrames = 0;
   private fpsTimer = 0;
   private spawnCounter = 0;
+  private menuOrbitAngle = 0;
+  private lastSnapshot: MissionSnapshot = {
+    phase: 1,
+    phaseTitle: 'PHASE 1/3 — FIGHTER SCREEN',
+    objectiveText: 'Clear the Dominion fighter screen',
+    elapsedSec: 0,
+    solsticePct: 100,
+    dreadspirePct: 100,
+    dreadspireLabel: 'DREADSPIRE SHIELDS',
+    hostileFightersLeft: 0,
+  };
 
   constructor(
     canvas: HTMLCanvasElement,
     hudRoot: HTMLElement,
-    touchRoot: HTMLElement
+    touchRoot: HTMLElement,
+    menuRoot: HTMLElement
   ) {
     const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
     const maxDpr = isMobile
@@ -82,13 +101,11 @@ export class Engine {
     this.cameraRig = new CameraRig(window.innerWidth / window.innerHeight, this.bus);
     this.shipFactory = new ShipFactory();
 
-    // Player ship + mounted 1st-person 3D cockpit
     this.playerVisual = this.shipFactory.createKestrel(false);
     this.cockpit = new CockpitRig();
     this.playerVisual.root.add(this.cockpit.group);
     this.sceneManager.scene.add(this.playerVisual.root);
 
-    // Player combat representation
     const flightRef = this.flight;
     this.playerTarget = {
       id: 'player',
@@ -110,24 +127,47 @@ export class Engine {
       },
     };
 
-    // Combat & AI systems
     this.vfx = new VFXManager(this.sceneManager.scene, this.bus);
     this.projectiles = new ProjectileSystem(this.sceneManager.scene, this.bus, this.vfx);
     this.weapons = new WeaponSystem(this.bus, this.projectiles, this.playerVisual.muzzleOffsets);
     this.targeting = new TargetingSystem();
     this.aiController = new AIController();
+    this.mission = new MissionDirector(this.bus);
     this.hud = new HUDController(hudRoot, this.bus);
 
-    this.setupFleetSkirmish();
-    this.applyCameraModeVisuals();
-    this.setDifficulty('veteran');
+    this.menu = new MenuOverlay(menuRoot, {
+      onLaunch: (diff) => {
+        this.setDifficulty(diff);
+        this.startMission();
+      },
+      onResume: () => this.resumeMission(),
+      onRestart: () => this.startMission(),
+      onMainMenu: () => this.returnToMenu(),
+      onToggleCamera: () => this.cameraRig.toggleMode(),
+      onSelectDifficulty: (diff) => this.setDifficulty(diff),
+    });
+
+    this.buildCapitalShips();
+    this.returnToMenu();
 
     this.bus.on('cameraChanged', () => this.applyCameraModeVisuals());
     this.bus.on('hitConfirm', ({ kill }) => {
       if (kill) this.kills++;
     });
+    this.bus.on('gameOver', ({ victory, reason }) => {
+      this.state = victory ? 'victory' : 'defeat';
+      this.hud.setVisible(false);
+      this.input.setTouchVisibility(false);
+      this.menu.showDebrief({
+        victory,
+        reason,
+        kills: this.kills,
+        elapsedSec: this.mission.elapsedSec,
+        solsticePct: this.lastSnapshot.solsticePct,
+        difficulty: this.difficulty,
+      });
+    });
 
-    // Quick difficulty switch hotkeys (F1/F2/F3) for testing
     window.addEventListener('keydown', (e) => {
       if (e.code === 'F1') { e.preventDefault(); this.setDifficulty('recruit'); }
       if (e.code === 'F2') { e.preventDefault(); this.setDifficulty('veteran'); }
@@ -135,6 +175,40 @@ export class Engine {
     });
 
     window.addEventListener('resize', this.handleResize);
+  }
+
+  private buildCapitalShips(): void {
+    if (this.alliedCapital) {
+      this.sceneManager.scene.remove(this.alliedCapital.visual.root);
+    }
+    if (this.enemyCapital) {
+      this.sceneManager.scene.remove(this.enemyCapital.visual.root);
+    }
+
+    this.alliedCapital = new CapitalShip(
+      'acs-solstice',
+      'ally',
+      this.shipFactory,
+      new THREE.Vector3(-155, -24, 660),
+      0
+    );
+    this.sceneManager.scene.add(this.alliedCapital.visual.root);
+
+    this.enemyCapital = new CapitalShip(
+      'vds-dreadspire',
+      'enemy',
+      this.shipFactory,
+      new THREE.Vector3(35, 25, -720),
+      Math.PI
+    );
+    this.sceneManager.scene.add(this.enemyCapital.visual.root);
+  }
+
+  private clearAIShips(): void {
+    for (const s of this.aiShips) {
+      this.sceneManager.scene.remove(s.visual.root);
+    }
+    this.aiShips.length = 0;
   }
 
   setDifficulty(level: DifficultyLevel): void {
@@ -170,52 +244,66 @@ export class Engine {
     return ship;
   }
 
-  private setupFleetSkirmish(): void {
-    // Spawn player ahead of Allied Flagship facing Enemy Dreadnought
+  startMission(): void {
+    this.clearAIShips();
+    this.projectiles.clear();
+    this.vfx.clear();
+    this.targeting.reset();
+    this.weapons.reset();
+    this.power.setPreset('balanced');
+    this.buildCapitalShips();
+
+    this.kills = 0;
     this.flight.reset(new THREE.Vector3(0, 32, 360), new THREE.Vector3(0, 20, -680));
 
-    // Allied Flagship ACS Solstice (cleanly framed off port-aft flank)
-    this.alliedCapital = new CapitalShip(
-      'acs-solstice',
-      'ally',
-      this.shipFactory,
-      new THREE.Vector3(-155, -24, 660),
-      0
-    );
-    this.sceneManager.scene.add(this.alliedCapital.visual.root);
+    const diff = TUNING.ai.difficulties[this.difficulty];
+    this.playerTarget.alive = true;
+    this.playerTarget.maxShield = Math.round(TUNING.combat.playerMaxShield * diff.playerShieldScale);
+    this.playerTarget.shield = this.playerTarget.maxShield;
+    this.playerTarget.hull = this.playerTarget.maxHull;
+    this.playerTarget.shieldRegenTimer = 0;
 
-    // Enemy Capital Ship VDS Dreadspire facing Solstice
-    this.enemyCapital = new CapitalShip(
-      'vds-dreadspire',
-      'enemy',
-      this.shipFactory,
-      new THREE.Vector3(35, 25, -720),
-      Math.PI
-    );
-    this.sceneManager.scene.add(this.enemyCapital.visual.root);
+    this.mission.start(this, this.enemyCapital);
 
-    // Allied Wingmen (Vanguard Flight)
-    this.spawnAIShip('wingman', 'VANGUARD-2 SABLE', new THREE.Vector3(-32, 38, 385), 'vanguard', 0);
-    this.spawnAIShip('wingman', 'VANGUARD-3 ROOK', new THREE.Vector3(32, 26, 385), 'vanguard', 1);
+    this.state = 'playing';
+    this.menu.hide();
+    this.hud.setVisible(true);
+    this.input.setTouchVisibility(true);
+    this.playerVisual.root.visible = true;
+    this.applyCameraModeVisuals();
+    this.setDifficulty(this.difficulty);
+  }
 
-    // Enemy Fighter Squadron (Jackals in Wedge)
-    this.spawnAIShip('fighter', 'JACKAL-1', new THREE.Vector3(-80, 45, -190), 'alpha', 0);
-    this.spawnAIShip('fighter', 'JACKAL-2', new THREE.Vector3(-115, 52, -215), 'alpha', 1);
-    this.spawnAIShip('fighter', 'JACKAL-3', new THREE.Vector3(-45, 38, -215), 'alpha', 2);
+  pauseMission(): void {
+    if (this.state !== 'playing') return;
+    this.state = 'paused';
+    this.input.setTouchVisibility(false);
+    this.menu.showPause();
+  }
 
-    // Enemy Interceptor Flight (Vipers)
-    this.spawnAIShip('interceptor', 'VIPER-1', new THREE.Vector3(110, 62, -250), 'beta', 0);
-    this.spawnAIShip('interceptor', 'VIPER-2', new THREE.Vector3(140, 50, -275), 'beta', 1);
+  resumeMission(): void {
+    if (this.state !== 'paused') return;
+    this.state = 'playing';
+    this.menu.hide();
+    this.input.setTouchVisibility(true);
+  }
 
-    // Enemy Bomber Flight (Anvils targeting Solstice)
-    this.spawnAIShip('bomber', 'ANVIL-1', new THREE.Vector3(0, 72, -460), 'gamma', 0);
-    this.spawnAIShip('bomber', 'ANVIL-2', new THREE.Vector3(38, 66, -490), 'gamma', 1);
+  returnToMenu(): void {
+    this.state = 'menu';
+    this.clearAIShips();
+    this.projectiles.clear();
+    this.vfx.clear();
+    this.buildCapitalShips();
+    this.playerVisual.root.visible = false;
+    this.hud.setVisible(false);
+    this.input.setTouchVisibility(false);
+    this.menu.showTitle(this.difficulty);
   }
 
   private applyCameraModeVisuals(): void {
     const isCockpit = this.cameraRig.mode === 'cockpit';
-    this.cockpit.setVisible(isCockpit);
-    this.playerVisual.lod.visible = !isCockpit;
+    this.cockpit.setVisible(isCockpit && this.state !== 'menu');
+    this.playerVisual.lod.visible = !isCockpit && this.state !== 'menu';
     this.hud.setCameraMode(this.cameraRig.mode);
   }
 
@@ -269,6 +357,30 @@ export class Engine {
   private step(frameDt: number): void {
     const controls = this.input.poll();
 
+    // Handle pause toggle
+    if (controls.pausePressed) {
+      if (this.state === 'playing') this.pauseMission();
+      else if (this.state === 'paused') this.resumeMission();
+    }
+
+    // Cinematic orbiting camera on Title Screen / Victory / Defeat
+    if (this.state === 'menu' || this.state === 'victory' || this.state === 'defeat') {
+      this.menuOrbitAngle += frameDt * 0.14;
+      const r = 560;
+      const camX = Math.cos(this.menuOrbitAngle) * r;
+      const camZ = -220 + Math.sin(this.menuOrbitAngle) * r;
+      this.cameraRig.camera.position.set(camX, 155, camZ);
+      this.cameraRig.camera.lookAt(0, 15, -360);
+      this.vfx.update(frameDt);
+      this.sceneManager.update(frameDt, this.cameraRig.camera.position, new THREE.Vector3(0, 0, -20));
+      return;
+    }
+
+    if (this.state === 'paused') {
+      return;
+    }
+
+    // --- Active Playing Simulation ---
     if (controls.toggleCamera) {
       this.cameraRig.toggleMode();
     }
@@ -283,13 +395,11 @@ export class Engine {
       this.targeting.cycleTarget(this.flight.position, hostiles);
     }
 
-    // Fixed-timestep simulation
     this.accumulator += frameDt;
     const fixedDt = TUNING.sim.fixedDt;
     while (this.accumulator >= fixedDt) {
       this.flight.update(fixedDt, controls, this.power);
 
-      // Player shield regen
       if (this.playerTarget.alive) {
         if (this.playerTarget.shieldRegenTimer > 0) {
           this.playerTarget.shieldRegenTimer -= fixedDt;
@@ -300,11 +410,6 @@ export class Engine {
               TUNING.combat.shieldRegenPerSec * this.power.shieldRegenMult * fixedDt
           );
         }
-      } else {
-        // Skirmish auto-respawn in Milestone 3 (full win/lose states arrive in Milestone 4)
-        this.playerTarget.alive = true;
-        this.playerTarget.shield = this.playerTarget.maxShield;
-        this.playerTarget.hull = this.playerTarget.maxHull;
       }
 
       this.aiController.update(
@@ -339,7 +444,17 @@ export class Engine {
       );
       this.vfx.update(fixedDt);
 
+      this.lastSnapshot = this.mission.update(
+        fixedDt,
+        this,
+        this.playerTarget,
+        this.alliedCapital,
+        this.enemyCapital,
+        this.aiShips
+      );
+
       this.accumulator -= fixedDt;
+      if (this.state !== 'playing') break;
     }
 
     // Sync player ship visual & thrusters
@@ -356,7 +471,6 @@ export class Engine {
     this.cameraRig.update(frameDt, this.flight);
     this.sceneManager.update(frameDt, this.flight.position, this.flight.velocity);
 
-    // Build radar blips for allies, enemies, capital ships, and objectives
     const blips: RadarBlip[] = [
       {
         x: this.alliedCapital.position.x,
@@ -382,7 +496,7 @@ export class Engine {
       });
     }
     for (const gen of this.enemyCapital.shieldGenerators) {
-      if (!gen.alive) continue;
+      if (!gen.alive || !gen.targetable) continue;
       blips.push({
         x: gen.position.x,
         y: gen.position.y,
@@ -422,6 +536,7 @@ export class Engine {
       incomingMissile: this.projectiles.incomingMissileWarning,
       incomingDist: this.projectiles.incomingMissileDist,
       kills: this.kills,
+      mission: this.lastSnapshot,
     });
   }
 

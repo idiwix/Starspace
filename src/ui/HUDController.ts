@@ -8,6 +8,7 @@ import type { RadarBlip } from '../rendering/CockpitRig';
 import type { CombatTarget } from '../combat/CombatEntity';
 import type { TargetingSystem } from '../combat/TargetingSystem';
 import type { WeaponSystem } from '../combat/WeaponSystem';
+import type { MissionSnapshot } from '../mission/MissionDirector';
 
 const _rel = new THREE.Vector3();
 const _invQuat = new THREE.Quaternion();
@@ -20,15 +21,14 @@ export interface CombatHUDData {
   incomingMissile: boolean;
   incomingDist: number;
   kills: number;
+  mission: MissionSnapshot;
 }
 
 /**
- * Manages the tactical flight & combat HUD:
- * reticle, virtual mouse stick, target bracket, ballistic lead indicator,
- * lock-on diamond, off-screen arrow, hit confirmation, shield/hull/heat bars,
- * missile & countermeasure readouts, power pips, forward radar, and warnings.
+ * Manages the tactical flight, combat, and multi-phase mission HUD.
  */
 export class HUDController {
+  private readonly root: HTMLElement;
   private readonly speedEl: HTMLElement;
   private readonly throttleTextEl: HTMLElement;
   private readonly throttleBarEl: HTMLElement;
@@ -56,6 +56,19 @@ export class HUDController {
   private readonly flareTextEl: HTMLElement;
   private readonly killsTextEl: HTMLElement;
 
+  // Mission HUD elements
+  private readonly phaseTitleEl: HTMLElement;
+  private readonly phaseObjectiveEl: HTMLElement;
+  private readonly solsticePctEl: HTMLElement;
+  private readonly solsticeBarEl: HTMLElement;
+  private readonly dreadLabelEl: HTMLElement;
+  private readonly dreadPctEl: HTMLElement;
+  private readonly dreadBarEl: HTMLElement;
+  private readonly commsToastEl: HTMLElement;
+  private readonly commsSpeakerEl: HTMLElement;
+  private readonly commsTextEl: HTMLElement;
+
+  // Projected targeting markers
   private readonly targetBracketEl: HTMLElement;
   private readonly targetNameEl: HTMLElement;
   private readonly targetDistEl: HTMLElement;
@@ -71,8 +84,10 @@ export class HUDController {
   private radarTimer = 0;
   private hitMarkerTimer = 0;
   private damageVignetteTimer = 0;
+  private commsTimer = 0;
 
   constructor(root: HTMLElement, bus: EventBus) {
+    this.root = root;
     root.innerHTML = `
       <div class="hud-damage-vignette" id="hud-damage-vignette"></div>
 
@@ -82,7 +97,7 @@ export class HUDController {
         A/D or Q/E: Roll &middot; W/S: Throttle<br/>
         Shift: Boost &middot; Space/C: Drift<br/>
         LMB/F: Lasers &middot; RMB/M: Missile &middot; X: Flares<br/>
-        T/Tab: Target &middot; 1-4: Power &middot; V: View
+        T/Tab: Target &middot; 1-4: Power &middot; V: View &middot; Esc: Pause
       </div>
 
       <div class="hud-panel hud-top-bar">
@@ -96,7 +111,28 @@ export class HUDController {
 
       <div class="hud-warning-banner" id="hud-warning-banner">INCOMING MISSILE — DEPLOY FLARES [X]</div>
 
+      <div class="hud-comms-toast" id="hud-comms-toast">
+        <div class="hud-comms-speaker" id="hud-comms-speaker">ACS SOLSTICE</div>
+        <div id="hud-comms-text"></div>
+      </div>
+
       <div class="hud-panel hud-fps-counter" id="hud-fps">60 FPS</div>
+
+      <!-- Mission Objectives & Capital Ship Integrity -->
+      <div class="hud-panel hud-mission-panel">
+        <div class="hud-phase-title" id="hud-phase-title">PHASE 1/3 — FIGHTER SCREEN</div>
+        <div class="hud-phase-objective" id="hud-phase-obj">Destroy enemy fighter screen</div>
+        <div class="hud-cap-row">
+          <span>ACS SOLSTICE</span>
+          <span id="hud-solstice-pct">100%</span>
+        </div>
+        <div class="hud-bar-track"><div class="hud-bar-fill ally-cap" id="hud-solstice-bar"></div></div>
+        <div class="hud-cap-row">
+          <span id="hud-dread-label">DREADSPIRE SHIELDS</span>
+          <span id="hud-dread-pct">100%</span>
+        </div>
+        <div class="hud-bar-track"><div class="hud-bar-fill enemy-cap" id="hud-dread-bar"></div></div>
+      </div>
 
       <!-- World-projected combat markers -->
       <div class="hud-target-bracket" id="hud-target-bracket">
@@ -219,6 +255,17 @@ export class HUDController {
     this.flareTextEl = root.querySelector('#hud-flare-text')!;
     this.killsTextEl = root.querySelector('#hud-kills')!;
 
+    this.phaseTitleEl = root.querySelector('#hud-phase-title')!;
+    this.phaseObjectiveEl = root.querySelector('#hud-phase-obj')!;
+    this.solsticePctEl = root.querySelector('#hud-solstice-pct')!;
+    this.solsticeBarEl = root.querySelector('#hud-solstice-bar')!;
+    this.dreadLabelEl = root.querySelector('#hud-dread-label')!;
+    this.dreadPctEl = root.querySelector('#hud-dread-pct')!;
+    this.dreadBarEl = root.querySelector('#hud-dread-bar')!;
+    this.commsToastEl = root.querySelector('#hud-comms-toast')!;
+    this.commsSpeakerEl = root.querySelector('#hud-comms-speaker')!;
+    this.commsTextEl = root.querySelector('#hud-comms-text')!;
+
     this.targetBracketEl = root.querySelector('#hud-target-bracket')!;
     this.targetNameEl = root.querySelector('#hud-target-name')!;
     this.targetDistEl = root.querySelector('#hud-target-dist')!;
@@ -247,6 +294,22 @@ export class HUDController {
       this.damageVignetteEl.classList.toggle('hull', !shield);
       this.damageVignetteEl.style.opacity = '0.9';
     });
+
+    bus.on('commsMessage', ({ speaker, text, tone }) => {
+      this.commsSpeakerEl.textContent = speaker;
+      this.commsTextEl.textContent = text;
+      this.commsToastEl.classList.toggle('warn', tone === 'warn');
+      this.commsToastEl.classList.add('visible');
+      this.commsTimer = 5.5;
+    });
+  }
+
+  setVisible(visible: boolean): void {
+    this.root.style.display = visible ? 'block' : 'none';
+    if (!visible) {
+      this.damageVignetteEl.style.opacity = '0';
+      this.damageVignetteTimer = 0;
+    }
   }
 
   private initPips(container: HTMLElement, cls: string): void {
@@ -299,6 +362,23 @@ export class HUDController {
     this.renderPips(this.wpnPipsEl, power.weapons);
     this.renderPips(this.shdPipsEl, power.shields);
 
+    // Mission objective & capital bars
+    const m = combat.mission;
+    this.phaseTitleEl.textContent = m.phaseTitle;
+    this.phaseObjectiveEl.textContent = m.objectiveText;
+    this.solsticePctEl.textContent = `${m.solsticePct}%`;
+    this.solsticeBarEl.style.width = `${m.solsticePct}%`;
+    this.dreadLabelEl.textContent = m.dreadspireLabel;
+    this.dreadPctEl.textContent = `${m.dreadspirePct}%`;
+    this.dreadBarEl.style.width = `${m.dreadspirePct}%`;
+
+    if (this.commsTimer > 0) {
+      this.commsTimer -= dt;
+      if (this.commsTimer <= 0) {
+        this.commsToastEl.classList.remove('visible');
+      }
+    }
+
     // Player shields, hull, weapons, missiles, flares
     const shdPct = Math.round((combat.player.shield / combat.player.maxShield) * 100);
     const hullPct = Math.round((combat.player.hull / combat.player.maxHull) * 100);
@@ -323,7 +403,7 @@ export class HUDController {
         ? `${combat.weapons.countermeasureAmmo} (${combat.weapons.countermeasureCooldown.toFixed(1)}s)`
         : `${combat.weapons.countermeasureAmmo} READY`;
 
-    // Incoming missile / out-of-bounds warning
+    // Warnings
     if (combat.incomingMissile) {
       this.warningBannerEl.style.display = 'block';
       this.warningBannerEl.textContent = `INCOMING MISSILE (${Math.round(combat.incomingDist)}M) — DEPLOY FLARES [X]`;
@@ -334,7 +414,6 @@ export class HUDController {
       this.warningBannerEl.style.display = 'none';
     }
 
-    // Decay hit marker & damage vignette
     if (this.hitMarkerTimer > 0) {
       this.hitMarkerTimer -= dt;
       if (this.hitMarkerTimer <= 0) this.hitMarkerEl.style.opacity = '0';
@@ -344,7 +423,6 @@ export class HUDController {
       if (this.damageVignetteTimer <= 0) this.damageVignetteEl.style.opacity = '0';
     }
 
-    // Virtual mouse stick indicator
     if (controls.mouseActive) {
       const maxR = Math.min(TUNING.input.mouseMaxRadiusPx, 110);
       this.mouseCursorEl.style.opacity = '0.8';
@@ -353,10 +431,8 @@ export class HUDController {
       this.mouseCursorEl.style.opacity = '0';
     }
 
-    // World-projected target bracket, lead pip, lock diamond, and off-screen arrow
     this.updateTargetProjection(flight, combat);
 
-    // Throttle radar canvas update to 20 Hz
     this.radarTimer += dt;
     if (this.radarTimer >= 0.05) {
       this.radarTimer = 0;
@@ -389,7 +465,6 @@ export class HUDController {
       this.targetHullBarEl.style.width = `${Math.round((tgt.hull / tgt.maxHull) * 100)}%`;
       this.offscreenArrowEl.style.display = 'none';
 
-      // Missile lock diamond shrinks as lock progresses 0 -> 1
       if (combat.weapons.lockProgress > 0.03) {
         this.lockDiamondEl.style.display = 'block';
         const scale = 1.65 - combat.weapons.lockProgress * 0.85;
@@ -402,7 +477,6 @@ export class HUDController {
       this.targetBracketEl.style.display = 'none';
       this.lockDiamondEl.style.display = 'none';
 
-      // Clamp off-screen edge arrow
       let dx = proj.x - w * 0.5;
       let dy = proj.y - h * 0.5;
       if (!proj.inFront) {
@@ -420,7 +494,6 @@ export class HUDController {
       this.offscreenArrowEl.style.transform = `translate(${ax}px, ${ay}px) rotate(${angle + Math.PI / 2}rad)`;
     }
 
-    // Ballistic lead indicator
     if (combat.targeting.hasLead) {
       const leadProj = combat.targeting.project(
         combat.targeting.leadWorldPos,

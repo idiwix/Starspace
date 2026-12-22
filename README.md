@@ -44,5 +44,5 @@ All gameplay, flight physics, power multipliers, camera offsets, combat values, 
 - [x] **Milestone 1 — Flight**: Fixed-timestep flight model (pitch/yaw/roll/throttle/boost/drift), reactor power management, 1st-person 3D cockpit with live MFD/radar + 3rd-person chase camera, KB/Mouse + Gamepad + Touch controls.
 - [x] **Milestone 2 — Combat**: Lasers with overheat, lock-on missiles, countermeasures, shields/hull, lead indicator & hit feedback.
 - [x] **Milestone 3 — AI**: Fighter, interceptor, bomber, turret, capital ship, tactical FSM, squad formations, allied wingmen, 3 difficulty levels.
-- [ ] **Milestone 4 — Mission**: Multi-phase fleet battle protecting **ACS Solstice** and destroying **VDS Dreadspire**, menus, win/lose & restart.
+- [x] **Milestone 4 — Mission**: Multi-phase fleet battle protecting **ACS Solstice** and destroying **VDS Dreadspire**, menus, win/lose & restart.
 - [ ] **Milestone 5 — Art, Audio & Polish**: Art bible, generated textures/skybox/sprites, PBR materials, bloom, engine trails, Web Audio SFX, and GitHub Pages deployment.

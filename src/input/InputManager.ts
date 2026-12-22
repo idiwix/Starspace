@@ -166,6 +166,7 @@ export class InputManager {
         <button class="touch-mini-btn" data-power="shields">SHD</button>
         <button class="touch-mini-btn" data-power="balanced">BAL</button>
         <button class="touch-mini-btn" data-act="camera">CAM</button>
+        <button class="touch-mini-btn" data-act="pause">II</button>
       </div>
       <div class="touch-stick-zone" id="touch-stick">
         <div class="touch-stick-knob" id="touch-knob"></div>
@@ -312,6 +313,12 @@ export class InputManager {
     camBtn?.addEventListener('touchstart', (e) => {
       e.preventDefault();
       this.queuedToggleCamera = true;
+    });
+
+    const pauseBtn = layer.querySelector<HTMLButtonElement>('[data-act="pause"]');
+    pauseBtn?.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      this.queuedPause = true;
     });
   }
 
